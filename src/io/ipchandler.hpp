@@ -266,6 +266,11 @@ private:
 	RegistrationState registeredState;
 	RegistrationState targetState {true};
 	bool complete = false;
+	// The registry this handler is registered with, or null if it is not
+	// registered or the registry has been destroyed. Deregistration goes through
+	// this rather than re-resolving the engine generation, which a handler
+	// cannot always reach while it is being destroyed.
+	IpcHandlerRegistry* registry = nullptr;
 
 	QHash<QString, IpcFunction> functionMap;
 	QHash<QString, IpcProperty> propertyMap;
@@ -276,6 +281,10 @@ private:
 
 class IpcHandlerRegistry: public EngineGenerationExt {
 public:
+	IpcHandlerRegistry() = default;
+	~IpcHandlerRegistry() override;
+	Q_DISABLE_COPY_MOVE(IpcHandlerRegistry);
+
 	static IpcHandlerRegistry* forGeneration(EngineGeneration* generation);
 
 	void registerHandler(IpcHandler* handler);

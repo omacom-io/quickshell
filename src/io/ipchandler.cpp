@@ -304,24 +304,43 @@ void IpcHandler::onSignalTriggered(const QString& signal, const QString& value) 
 void IpcHandler::updateRegistration(bool destroying) {
 	if (!this->complete) return;
 
-	auto* generation = EngineGeneration::findObjectGeneration(this);
-
-	if (!generation) {
-		if (!destroying) {
-			qmlWarning(this) << "Unable to identify engine generation, cannot register.";
-		}
-
-		return;
-	}
-
-	auto* registry = IpcHandlerRegistry::forGeneration(generation);
-
 	if (this->registeredState.enabled) {
-		registry->deregisterHandler(this);
-		qCDebug(logIpcHandler) << "Deregistered" << this << "from registry" << registry;
+		// Removal must not depend on findObjectGeneration(): a QML context is
+		// invalidated before the objects created in it are destroyed, so a handler
+		// that goes down as part of a larger teardown can no longer reach its
+		// generation, and returning early there would leave the registry holding a
+		// pointer to this handler after it is freed. The registry it registered
+		// with is still reachable, so remove through that.
+		if (this->registry) {
+			auto* registry = this->registry;
+			registry->deregisterHandler(this);
+			qCDebug(logIpcHandler) << "Deregistered" << this << "from registry" << registry;
+		} else {
+			// The registry was destroyed first and dropped this handler on its way
+			// out, so there is nothing left to remove the registration from.
+			this->registeredState = RegistrationState(false);
+		}
 	}
 
 	if (this->targetState.enabled && !this->targetState.target.isEmpty()) {
+		// Registration still resolves the generation: a handler that has never
+		// registered has no registry to remember.
+		auto* generation = EngineGeneration::findObjectGeneration(this);
+
+		if (!generation) {
+			if (!destroying) {
+				qmlWarning(this) << "Unable to identify engine generation, cannot register.";
+			}
+
+			return;
+		}
+
+		// Extensions, the registry among them, are deleted at the start of
+		// EngineGeneration::destroy(), while the object tree is still alive.
+		// Nothing may register after that point.
+		if (generation->isDestroying()) return;
+
+		auto* registry = IpcHandlerRegistry::forGeneration(generation);
 		registry->registerHandler(this);
 		qCDebug(logIpcHandler) << "Registered" << this << "to registry" << registry;
 	}
@@ -362,6 +381,7 @@ void IpcHandlerRegistry::registerHandler(IpcHandler* handler) {
 
 	handler->registeredState = handler->targetState;
 	handler->registeredState.enabled = true;
+	handler->registry = this;
 }
 
 void IpcHandlerRegistry::deregisterHandler(IpcHandler* handler) {
@@ -377,6 +397,19 @@ void IpcHandlerRegistry::deregisterHandler(IpcHandler* handler) {
 	}
 
 	handler->registeredState = IpcHandler::RegistrationState(false);
+	handler->registry = nullptr;
+}
+
+IpcHandlerRegistry::~IpcHandlerRegistry() {
+	// Handlers outlive the registry when a generation is torn down:
+	// EngineGeneration::destroy() deletes its extensions before it destroys the
+	// root object. Drop the back-pointers so the handlers destroyed afterwards
+	// don't reach into this registry.
+	for (const auto& targetVec: this->knownHandlers) {
+		for (auto* handler: targetVec) {
+			handler->registry = nullptr;
+		}
+	}
 }
 
 QString IpcHandler::listMembers(qsizetype indent) {

@@ -72,6 +72,10 @@ public:
 	void destroy();
 	void shutdown();
 
+	// True once destroy() has begun. Extensions are deleted at that point while
+	// the object tree is still alive, so objects going down must not ask for one.
+	[[nodiscard]] bool isDestroying() const { return this->destroying; }
+
 signals:
 	void filesChanged();
 	void reloadFinished();

@@ -82,6 +82,12 @@ void EngineGeneration::destroy() {
 		delete extension;
 	}
 
+	// The root object below is destroyed after this point, and objects can still
+	// reach for an extension while going down - a binding re-evaluating during
+	// destruction, for instance. Drop the deleted pointers so findExtension()
+	// cannot hand one back out.
+	this->extensions.clear();
+
 	if (this->root != nullptr) {
 		QObject::connect(this->root, &QObject::destroyed, this, [this]() {
 			// prevent further js execution between garbage collection and engine destruction.
